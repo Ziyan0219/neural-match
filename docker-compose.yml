@@ -1,0 +1,111 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: neuroconnect
+      POSTGRES_USER: neuroconnect
+      POSTGRES_PASSWORD: neuroconnect123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - neuroconnect-net
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    networks:
+      - neuroconnect-net
+
+  # Main Application
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://neuroconnect:neuroconnect123@postgres:5432/neuroconnect
+      - REDIS_URL=redis://redis:6379
+      - CELERY_BROKER_URL=redis://redis:6379
+      - CELERY_RESULT_BACKEND=redis://redis:6379
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - .:/app
+    networks:
+      - neuroconnect-net
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+  # Celery Worker
+  worker:
+    build: .
+    environment:
+      - DATABASE_URL=postgresql://neuroconnect:neuroconnect123@postgres:5432/neuroconnect
+      - REDIS_URL=redis://redis:6379
+      - CELERY_BROKER_URL=redis://redis:6379
+      - CELERY_RESULT_BACKEND=redis://redis:6379
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - .:/app
+    networks:
+      - neuroconnect-net
+    command: celery -A app.core.celery worker --loglevel=info
+
+  # Celery Beat Scheduler
+  beat:
+    build: .
+    environment:
+      - DATABASE_URL=postgresql://neuroconnect:neuroconnect123@postgres:5432/neuroconnect
+      - REDIS_URL=redis://redis:6379
+      - CELERY_BROKER_URL=redis://redis:6379
+      - CELERY_RESULT_BACKEND=redis://redis:6379
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - .:/app
+    networks:
+      - neuroconnect-net
+    command: celery -A app.core.celery beat --loglevel=info
+
+  # Flower (Celery monitoring)
+  flower:
+    build: .
+    ports:
+      - "5555:5555"
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379
+      - CELERY_RESULT_BACKEND=redis://redis:6379
+    depends_on:
+      - redis
+    networks:
+      - neuroconnect-net
+    command: celery -A app.core.celery flower --host=0.0.0.0
+
+  # Streamlit Dashboard
+  dashboard:
+    build: .
+    ports:
+      - "8501:8501"
+    depends_on:
+      - app
+    volumes:
+      - .:/app
+    networks:
+      - neuroconnect-net
+    command: streamlit run streamlit_app.py --server.address 0.0.0.0
+
+volumes:
+  postgres_data:
+
+networks:
+  neuroconnect-net:
+    driver: bridge
